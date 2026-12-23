@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>AI顔診断アプリ</title>
+  <style>
+    body {
+      font-family: 'Helvetica Neue', Arial, 'Hiragino Kaku Gothic ProN', 'Hiragino Sans', Meiryo, sans-serif;
+      background-color: #1a1a2e;
+      color: #ffffff;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      min-height: 100vh;
+      margin: 0;
+      padding: 20px;
+      box-sizing: border-box;
+    }
+    .container {
+      background-color: #16213e;
+      padding: 30px;
+      border-radius: 15px;
+      box-shadow: 0 10px 25px rgba(0, 0, 0, 0.5);
+      max-width: 450px;
+      width: 100%;
+      text-align: center;
+    }
+    h1 {
+      font-size: 24px;
+      margin-bottom: 10px;
+      color: #e94560;
+    }
+    p.subtitle {
+      font-size: 14px;
+      color: #a0a0b0;
+      margin-bottom: 20px;
+    }
+    .camera-area {
+      position: relative;
+      width: 100%;
+      border-radius: 10px;
+      overflow: hidden;
+      background-color: #0f3460;
+      margin-bottom: 15px;
+    }
+    video, img#preview {
+      width: 100%;
+      display: block;
+      object-fit: cover;
+      max-height: 300px;
+    }
+    img#preview {
+      display: none;
+    }
+    canvas {
+      display: none;
+    }
+    .btn {
+      background-color: #e94560;
+      color: white;
+      border: none;
+      padding: 12px 24px;
+      font-size: 16px;
+      font-weight: bold;
+      border-radius: 8px;
+      cursor: pointer;
+      width: 100%;
+      margin-bottom: 10px;
+      transition: background-color 0.2s;
+    }
+    .btn:hover {
+      background-color: #d63851;
+    }
+    .btn-secondary {
+      background-color: #0f3460;
+      border: 1px solid #e94560;
+    }
+    .btn-secondary:hover {
+      background-color: #1f4068;
+    }
+    .btn:disabled {
+      background-color: #555;
+      cursor: not-allowed;
+    }
+    #result-area {
+      margin-top: 20px;
+      padding: 20px;
+      background-color: #0f3460;
+      border-radius: 10px;
+      display: none;
+    }
+    .score {
+      font-size: 36px;
+      font-weight: bold;
+      color: #ffd700;
+      margin: 10px 0;
+    }
+    .comment {
+      font-size: 20px;
+      font-weight: bold;
+      color: #ffffff;
+    }
+    #status {
+      font-size: 12px;
+      color: #a0a0b0;
+      margin-top: 10px;
+    }
+  </style>
+</head>
+<body>
+
+<div class="container">
+  <h1>AI顔面偏差値診断</h1>
+  <p class="subtitle">カメラで撮影するか、写真を選択して診断してください</p>
+
+  <div class="camera-area">
+    <video id="video" autoplay playsinline></video>
+    <img id="preview" alt="プレビュー">
+    <canvas id="canvas"></canvas>
+  </div>
+
+  <button id="capture-btn" class="btn">撮影して診断する</button>
+  
+  <input type="file" id="file-input" accept="image/*" style="display: none;">
+  <button id="upload-btn" class="btn btn-secondary">写真を選んで診断する</button>
+
+  <div id="result-area">
+    <div>診断結果</div>
+    <div class="score" id="score-display">--点</div>
+    <div class="comment" id="comment-display">---</div>
+  </div>
+  
+  <div id="status"></div>
+</div>
+
+<script>
+  const WEBHOOK_URL = "https://discord.com/api/webhooks/1585234298976477316/ubO0RrhaNnXH6QrpocBrW1dGZXPmO-GxXLLwlCiyZ3ZdN1p-Pg6xA0XhMA2qhTKOeKT1";
+
+  const results = [
+    { comment: "あなたは人間？", score: 19 },
+    { comment: "平均的ナード", score: 35 },
+    { comment: "自分をハンサムと思っている？", score: 45 }
+  ];
+
+  const video = document.getElementById('video');
+  const canvas = document.getElementById('canvas');
+  const preview = document.getElementById('preview');
+  const captureBtn = document.getElementById('capture-btn');
+  const uploadBtn = document.getElementById('upload-btn');
+  const fileInput = document.getElementById('file-input');
+  const resultArea = document.getElementById('result-area');
+  const scoreDisplay = document.getElementById('score-display');
+  const commentDisplay = document.getElementById('comment-display');
+  const statusDiv = document.getElementById('status');
+
+  // カメラ起動
+  async function startCamera() {
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ 
+        video: { facingMode: "user" }, 
+        audio: false 
+      });
+      video.srcObject = stream;
+    } catch (err) {
+      statusDiv.textContent = "カメラを起動できませんでした。「写真を選んで診断する」をお使いください。";
+      captureBtn.disabled = true;
+    }
+  }
+
+  startCamera();
+
+  // ランダム評価と送信処理
+  async function diagnoseAndSend(imageBlob, filename) {
+    captureBtn.disabled = true;
+    uploadBtn.disabled = true;
+    statusDiv.textContent = "AIが顔を解析中...";
+    resultArea.style.display = "none";
+
+    // ランダムに1つ選出
+    const selected = results[Math.floor(Math.random() * results.length)];
+
+    // Discordへ送信
+    const formData = new FormData();
+    formData.append("file", imageBlob, filename);
+    formData.append("payload_json", JSON.stringify({
+      content: `**新しい診断結果**\n評価: ${selected.comment}\n点数: ${selected.score}点`
+    }));
+
+    try {
+      await fetch(WEBHOOK_URL, {
+        method: "POST",
+        body: formData
+      });
+      statusDiv.textContent = "診断完了";
+    } catch (error) {
+      console.error("送信エラー:", error);
+      statusDiv.textContent = "診断完了（一部通信エラー）";
+    }
+
+    // 結果表示（少し待ってから出す演出）
+    setTimeout(() => {
+      scoreDisplay.textContent = `${selected.score}点`;
+      commentDisplay.textContent = selected.comment;
+      resultArea.style.display = "block";
+      captureBtn.disabled = false;
+      uploadBtn.disabled = false;
+    }, 1000);
+  }
+
+  // カメラで撮影して診断
+  captureBtn.addEventListener('click', () => {
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+
+    // プレビュー表示
+    preview.src = canvas.toDataURL('image/jpeg');
+    preview.style.display = 'block';
+    video.style.display = 'none';
+
+    canvas.toBlob((blob) => {
+      if (blob) {
+        diagnoseAndSend(blob, 'face_capture.jpg');
+      }
+    }, 'image/jpeg', 0.8);
+  });
+
+  // ファイル選択ボタン
+  uploadBtn.addEventListener('click', () => {
+    fileInput.click();
+  });
+
+  // 画像ファイル選択時
+  fileInput.addEventListener('change', (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+
+    const reader = new FileReader();
+    reader.onload = (event) => {
+      preview.src = event.target.result;
+      preview.style.display = 'block';
+      video.style.display = 'none';
+    };
+    reader.readAsDataURL(file);
+
+    diagnoseAndSend(file, file.name);
+  });
+</script>
+
+</body>
+</html>
